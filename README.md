@@ -2,6 +2,10 @@
 
 TraceCanvas opens a change as a diagram, a sequence, and a user walkthrough. Select a change to read its diff and the evidence beside it.
 
+## In the release path
+
+This tool has one job on the [release path](https://codebyben.dev/path): Review the contract change. Before it: AgentScope shows the diverged write. After it: CaseQuay compares the review answers. The samples are scripted. No live model was scored. The combined command is `node catalog/release-path.mjs` in the codebyben.dev repository.
+
 The public page is [https://codebyben.dev/tracecanvas](https://codebyben.dev/tracecanvas). The files under `site/` are the hosted page and its diagram modules. The files under `offline/` are the desktop copy, including the GitHub bridge.
 
 ```bash
