@@ -26,6 +26,13 @@ if (!page.includes("/tracecanvas-assets/app.mjs") || !page.includes("/tracecanva
   process.exit(1);
 }
 
+for (const file of ["site/app.mjs", "offline/TraceCanvas.html", "README.md", "offline/README.md"]) {
+  if (readFileSync(file, "utf8").includes("TraceCanvas.zip")) {
+    console.error(`${file} still points at the zip`);
+    process.exit(1);
+  }
+}
+
 for (const file of ["site/app.mjs", "site/model.mjs", "site/sample.mjs", "offline/model.mjs", "offline/bridge.mjs"]) {
   const result = spawnSync(process.execPath, ["--check", file], { encoding: "utf8" });
   if (result.status !== 0) {

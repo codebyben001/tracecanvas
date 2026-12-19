@@ -1,6 +1,6 @@
 # TraceCanvas
 
-Open TraceCanvas.html offline in a modern desktop browser. Follow Contract guard → Diff, then Evidence → Contract tests. The proposed guard rejects the previous producer and accepts v2 without an amount. Request changes and mixed-version test evidence. The example runs no tests.
+From a clone of this repository, open offline/TraceCanvas.html in a modern desktop browser. Follow Contract guard → Diff, then Evidence → Contract tests. The proposed guard rejects the previous producer and accepts v2 without an amount. Request changes and mixed-version test evidence. The example runs no tests.
 
 ## Bring a change
 
@@ -8,7 +8,7 @@ Import a plain UTF-8 git diff with standard a/ and b/ paths or a snapshot from t
 
 ## GitHub sync
 
-Use Node.js 22+ and an already authenticated GitHub CLI with access to the repository. From this directory, replace OWNER/REPO and NUMBER with the intended PR.
+Use Node.js 22+ and an already authenticated GitHub CLI with access to the repository. From the offline directory, replace OWNER/REPO and NUMBER with the intended PR.
 
     node bridge.mjs pull OWNER/REPO NUMBER > review.json
 
