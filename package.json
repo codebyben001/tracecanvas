@@ -1,0 +1,12 @@
+{
+  "name": "tracecanvas",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "check": "node scripts/check.mjs",
+    "privacy": "node scripts/privacy-check.mjs"
+  }
+}

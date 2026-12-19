@@ -1,0 +1,22 @@
+# TraceCanvas
+
+TraceCanvas opens a change as a diagram, a sequence, and a user walkthrough. Select a change to read its diff and the evidence beside it.
+
+The public page is [https://codebyben.dev/tracecanvas](https://codebyben.dev/tracecanvas). The files under `site/` are the hosted page and its diagram modules. The files under `offline/` are the desktop copy, including the GitHub bridge.
+
+## Open the hosted page
+
+Open the public page. Follow Contract guard → Diff, then Evidence → Contract tests. The proposed guard rejects the previous producer and accepts v2 without an amount. Request changes. The example runs no tests.
+
+## Open the offline copy
+
+Open `offline/TraceCanvas.html` in a modern desktop browser. The offline README describes import, export, and the optional GitHub bridge.
+
+## Checks
+
+```bash
+node scripts/check.mjs
+node scripts/privacy-check.mjs
+```
+
+The bridge never runs code from a pull request. Do not post a review from the synthetic demo.
