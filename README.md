@@ -2,7 +2,7 @@
 
 ## In the release path
 
-This tool has one job on the [release path](https://codebyben.dev/path): Review the contract change. Before it: Redline finishes the security check. After it: CaseQuay compares the review answers. The samples are scripted. No live model was scored. The combined command is `node catalog/release-path.mjs` in the codebyben.dev repository.
+This tool has one job on the [release path](https://codebyben.dev/path): Review the contract change. The catalog station is a synthetic review. Before it: Redline finishes the security check. After it: CaseQuay compares the review answers. The samples are scripted. No live model was scored. The combined command is `node catalog/release-path.mjs` in the codebyben.dev repository.
 
 The catalog station opens the [board](https://codebyben.dev/docs/tracecanvas). The canvas is a second click, at [https://codebyben.dev/tracecanvas](https://codebyben.dev/tracecanvas). The review is synthetic. No tests run on the page. Do not post a review from the demo.
 
