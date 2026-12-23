@@ -1,12 +1,18 @@
 # TraceCanvas
 
-From a clone of this repository, open offline/TraceCanvas.html in a modern desktop browser. Follow Contract guard → Diff, then Evidence → Contract tests. The proposed guard rejects the previous producer and accepts v2 without an amount. Request changes and mixed-version test evidence. The example runs no tests.
+The offline standalone copy remains available for existing users. From a clone of this repository, open offline/TraceCanvas.html in a modern desktop browser. Follow Contract guard → Diff, then Evidence → Contract tests. The proposed guard rejects the previous producer and accepts v2 without an amount. Those statements are scripted observations. Request changes and mixed-version test evidence. Loading this demo does not review a private PR. The example runs no tests.
 
-## Bring a change
+## Local handoff
 
-Import a plain UTF-8 git diff with standard a/ and b/ paths or a snapshot from the bridge. The app maps changed hunks and shows evidence immediately. The initial reading order does not establish call relationships. Use Guide → Create an agent brief to export a diff and template, then open the returned JSON proposal. Review every claim, especially inferred call edges and user impact. No model runs automatically. File limit 12 MiB, 600 hunks. Partial patches, binaries and unusual path encodings may require GitHub inspection.
+A real review uses an explicit local handoff with no bridge. Import a plain UTF-8 git diff with standard a/ and b/ paths, or paste that diff into Review on the installed CodeByBen skill. Export the review JSON and exchange it privately. Notes stay local drafts. A changed head invalidates old notes. The skill never starts this repository, includes `bridge.mjs`, or asks for GitHub credentials.
 
-## GitHub sync
+The app maps changed hunks and shows evidence immediately. The initial reading order does not establish call relationships. Use Guide → Create an agent brief to export a diff and template, then open the returned JSON proposal. Review every claim, especially inferred call edges and user impact. No model runs automatically. File limit 12 MiB, 600 hunks. Partial patches, binaries and unusual path encodings may require GitHub inspection.
+
+## Existing integrations
+
+The GitHub sync and posting commands below are a separately invoked legacy integration for existing users. They are not the normal review path. The CodeByBen skill never includes them.
+
+### GitHub sync
 
 Use Node.js 22+ and an already authenticated GitHub CLI with access to the repository. From the offline directory, replace OWNER/REPO and NUMBER with the intended PR.
 
