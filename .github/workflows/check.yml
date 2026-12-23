@@ -18,5 +18,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - run: git clone --depth 1 https://github.com/codebyben001/codebyben.dev.git /tmp/site-candidate
       - run: node scripts/check.mjs
+        env:
+          CODEBYBEN_SITE_CANDIDATE: /tmp/site-candidate
       - run: node scripts/privacy-check.mjs
