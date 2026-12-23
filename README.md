@@ -1,6 +1,6 @@
 # TraceCanvas
 
-The active product is one skill from [codebyben001/codebyben.dev](https://github.com/codebyben001/codebyben.dev). For a new task, point to Review on the verified site install page at [https://codebyben.dev/plugin](https://codebyben.dev/plugin). The skill delivers instructions and bundled static resources. It never starts this repository, uploads a person’s work here, or requires this checkout. Public marketplace commands still install v1 until a separately approved release. The candidate skill stays unreleased.
+The active product is one skill from [codebyben001/codebyben.dev](https://github.com/codebyben001/codebyben.dev). For a new task, point to Review on the verified site install page at [https://codebyben.dev/plugin](https://codebyben.dev/plugin). The skill delivers instructions and bundled static resources. It never starts this repository, uploads a person’s work here, or requires this checkout. New installs use CodeByBen 2.0.0. Start a fresh session and check that one CodeByBen skill is enabled. If you see an older copy, save your edits before disabling it. The candidate skill stays unreleased.
 
 This repository remains the source for the hosted synthetic canvas and the offline standalone copy.
 
