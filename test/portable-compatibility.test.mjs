@@ -162,6 +162,11 @@ function siteCandidate() {
   const head = spawnSync("git", ["-C", candidate, "rev-parse", "HEAD"], { encoding: "utf8" });
   assert.equal(head.status, 0, head.stderr || "site candidate is not a Git checkout");
   assert.equal(head.stdout.trim(), pin);
+  const dirty = spawnSync("git", ["-C", candidate, "status", "--porcelain", "--untracked-files=no"], {
+    encoding: "utf8",
+  });
+  assert.equal(dirty.status, 0, dirty.stderr || "could not read site checkout status");
+  assert.equal(dirty.stdout.trim(), "", "pinned site checkout has dirty tracked files");
   return candidate;
 }
 
@@ -177,7 +182,9 @@ function skillRoots(candidate) {
 function packagedViewer(candidate) {
   const path = join(candidate, "product/codebyben/assets/review.html");
   assert.equal(existsSync(path), true, path);
-  return { candidate, path };
+  const bytes = readFileSync(path);
+  assert.equal(sha256(bytes), viewerSha256, path);
+  return { candidate, path, bytes };
 }
 
 function which(name) {
@@ -430,6 +437,59 @@ describe("portable review compatibility against the pinned released site", () =>
     assert.equal(marketplace.plugins[0].name, "codebyben-skills");
     assert.equal(marketplace.plugins[0].version, "2.0.0");
     assert.equal(existsSync(join(candidate, "offline/bridge.mjs")), false);
+  });
+
+  test("dirty pinned checkout is rejected before any browser launch", () => {
+    const source = siteCandidate();
+    const dirtyRoot = mkdtempSync(join(tmpdir(), "tracecanvas-dirty-site-"));
+    const cloned = spawnSync("git", ["clone", "--local", source, dirtyRoot], { encoding: "utf8" });
+    assert.equal(cloned.status, 0, cloned.stderr || "could not clone the pinned site checkout");
+    const viewerPath = join(dirtyRoot, "product/codebyben/assets/review.html");
+    const original = readFileSync(viewerPath);
+    writeFileSync(viewerPath, Buffer.concat([original, Buffer.from("\n<!-- dirty-hold -->\n")]));
+    const hidden = spawnSync(
+      "git",
+      ["-C", dirtyRoot, "update-index", "--assume-unchanged", "product/codebyben/assets/review.html"],
+      { encoding: "utf8" },
+    );
+    assert.equal(hidden.status, 0, hidden.stderr || "could not hide the dirty viewer from git status");
+    assert.equal(
+      spawnSync("git", ["-C", dirtyRoot, "status", "--porcelain", "--untracked-files=no"], {
+        encoding: "utf8",
+      }).stdout.trim(),
+      "",
+    );
+    assert.equal(spawnSync("git", ["-C", dirtyRoot, "rev-parse", "HEAD"], { encoding: "utf8" }).stdout.trim(), pin);
+    assert.notEqual(sha256(readFileSync(viewerPath)), viewerSha256);
+    const markerDir = mkdtempSync(join(tmpdir(), "tracecanvas-browser-marker-"));
+    const marker = join(markerDir, "spawned");
+    const wrapper = join(markerDir, "chromium");
+    writeFileSync(wrapper, `#!/bin/sh\nprintf spawned > '${marker.replaceAll("'", "'\\''")}'\nexit 1\n`, {
+      mode: 0o755,
+    });
+    const childEnv = {
+      ...process.env,
+      CODEBYBEN_SITE_CANDIDATE: dirtyRoot,
+      PATH: `${markerDir}:${process.env.PATH || ""}`,
+      CHROME_PATH: wrapper,
+    };
+    delete childEnv.NODE_TEST_CONTEXT;
+    const filtered = spawnSync(
+      process.execPath,
+      ["--test", "--test-name-pattern=mapped v1 review opens", "test/portable-compatibility.test.mjs"],
+      {
+        cwd: root,
+        encoding: "utf8",
+        env: childEnv,
+      },
+    );
+    assert.notEqual(filtered.status, 0, filtered.stdout || filtered.stderr);
+    assert.equal(existsSync(marker), false);
+    assert.match(
+      `${filtered.stdout}\n${filtered.stderr}`,
+      /4a86ab33ca09b64472a15345986e12fea50816b44a30004f796100e847d0ab6b/,
+    );
+    assert.equal(Buffer.compare(original, readFileSync(join(source, "product/codebyben/assets/review.html"))), 0);
   });
 
   test("mapped v1 review opens in the packaged viewer with exact anchors and zero network", async () => {
