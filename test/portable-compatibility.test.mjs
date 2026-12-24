@@ -258,20 +258,28 @@ async function openPackagedReview(review, { expectError } = {}) {
       "--headless=new",
       "--no-sandbox",
       "--disable-gpu",
+      "--disable-dev-shm-usage",
       `--remote-debugging-port=${port}`,
       `--user-data-dir=${profile}`,
       "about:blank",
     ],
     { stdio: ["ignore", "pipe", "pipe"] },
   );
+  let chromeErr = "";
+  chrome.stderr.on("data", (chunk) => {
+    chromeErr += chunk.toString();
+  });
   let ws;
   try {
     const pages = await waitFor(async () => {
+      if (chrome.exitCode !== null) {
+        throw new Error(chromeErr || `chrome exited ${chrome.exitCode}`);
+      }
       const res = await fetch(`http://127.0.0.1:${port}/json/list`);
       const list = await res.json();
       if (!Array.isArray(list) || !list.length) throw new Error("chrome starting");
       return list;
-    });
+    }, 45000);
     ws = new WebSocket(pages[0].webSocketDebuggerUrl);
     await new Promise((resolve, reject) => {
       ws.addEventListener("open", resolve);
