@@ -12,47 +12,98 @@ function prefixed(line) {
   return /^[ +\-\\]/.test(line) ? line : ` ${line}`;
 }
 
-function mapLegacy(nodes, proposal) {
+function parsePatch(patch) {
+  const text = patch.replaceAll("\r\n", "\n");
+  const header = text.split("\n")[0];
+  const lines = text
+    .split("\n")
+    .slice(1)
+    .filter(Boolean)
+    .map(prefixed);
+  return { header, lines };
+}
+
+function sourceHunks(files) {
+  return files.map((file) => {
+    const parsed = parsePatch(file.patch);
+    return { path: file.filename, header: parsed.header, lines: parsed.lines };
+  });
+}
+
+function mapV1(files, proposal, meta) {
+  const sources = sourceHunks(files);
   const byLegacy = new Map();
-  let next = 1;
-  const files = [];
-  for (const path of [...new Set(nodes.map((node) => node.path))]) {
-    const fileHunks = [];
-    for (const node of nodes.filter((entry) => entry.path === path)) {
-      assert.equal(node.id, idOf(node.path, node.header));
-      const id = `h${next++}`;
-      byLegacy.set(node.id, {
-        id,
-        path: node.path,
-        header: node.header,
-        lines: node.lines,
-      });
-      fileHunks.push({
-        id,
-        header: node.header,
-        lines: node.lines.map((line) => prefixed(line.s)),
-      });
-    }
-    files.push({ path, status: " M", hunks: fileHunks });
-  }
+  const mappedFiles = sources.map((source, index) => {
+    const id = `h${index + 1}`;
+    byLegacy.set(idOf(source.path, source.header), {
+      id,
+      path: source.path,
+      header: source.header,
+    });
+    return {
+      path: source.path,
+      status: " M",
+      hunks: [{ id, header: source.header, lines: source.lines }],
+    };
+  });
+  const evidence = sources.map((source, index) => ({
+    id: `e${index + 1}`,
+    kind: "observed",
+    locator: source.path,
+    observation: source.header,
+  }));
   const findings = (proposal?.steps ?? []).map((step, index) => {
     const located = byLegacy.get(step.id);
     assert.ok(located, step.id);
     return {
       id: `f${index + 1}`,
       hunk: located.id,
-      path: located.path,
-      header: located.header,
+      severity: step.label === "Contract guard" ? "high" : "medium",
       claim: step.claim,
       impact: step.impact,
-      evidence: (step.evidence ?? []).map((legacyId) => {
-        const evidence = byLegacy.get(legacyId);
-        assert.ok(evidence, legacyId);
-        return { id: evidence.id, path: evidence.path, header: evidence.header };
+      test: step.action,
+      control: "Keep the previous producer accepted until both readers are covered.",
+      evidenceIds: (step.evidence ?? []).map((legacyId) => {
+        const evidenceHunk = byLegacy.get(legacyId);
+        assert.ok(evidenceHunk, legacyId);
+        const evidenceIndex = mappedFiles.findIndex((file) => file.path === evidenceHunk.path);
+        return `e${evidenceIndex + 1}`;
       }),
     };
   });
-  return { files, findings, byLegacy };
+  const flow = (proposal?.steps ?? []).flatMap((step, index) =>
+    (step.links ?? []).map((legacyId) => {
+      const target = byLegacy.get(legacyId);
+      assert.ok(target, legacyId);
+      return {
+        from: mappedFiles[index].path,
+        to: target.path,
+        hunk: mappedFiles[index].hunks[0].id,
+        kind: "inferred",
+      };
+    }),
+  );
+  return {
+    version: 1,
+    job: "review",
+    source: meta.source,
+    scope: meta.scope,
+    revision: meta.head,
+    outcome: "REPORTED",
+    summary: meta.summary,
+    evidence,
+    gaps: meta.gaps,
+    next: "A person reviews the findings.",
+    details: {
+      base: meta.base,
+      head: meta.head,
+      files: mappedFiles,
+      findings,
+      flow,
+    },
+    byLegacy,
+    sources,
+  };
 }
 
 function reuseNotes(notes, nodes, head, noteHead) {
@@ -84,26 +135,44 @@ describe("portable review compatibility", () => {
     };
     try {
       const nodes = hunks(sample.files);
-      const mapped = mapLegacy(nodes, sample.proposal);
+      const mapped = mapV1(sample.files, sample.proposal, {
+        source: "example",
+        scope: "tracecanvas-sample",
+        base: "unknown",
+        head: sample.head,
+        summary: sample.proposal.summary,
+        gaps: ["No tests run here."],
+      });
+      const sources = sourceHunks(sample.files);
       assert.equal(sample.example, true);
       assert.equal(sample.head, "example-contract-review-2");
       assert.equal(nodes.length, 6);
-      for (const node of nodes) {
+      assert.equal(mapped.details.files.length, sources.length);
+      for (const [index, node] of nodes.entries()) {
         assert.equal(node.id, idOf(node.path, node.header));
+        const source = sources[index];
+        const file = mapped.details.files[index];
         const located = mapped.byLegacy.get(node.id);
-        assert.equal(located.path, node.path);
-        assert.equal(located.header, node.header);
+        assert.equal(source.path, node.path);
+        assert.equal(source.header, node.header);
+        assert.equal(file.path, source.path);
+        assert.equal(file.hunks[0].header, source.header);
+        assert.deepEqual(file.hunks[0].lines, source.lines);
+        assert.equal(located.path, source.path);
+        assert.equal(located.header, source.header);
         assert.match(located.id, /^h[1-9][0-9]*$/);
         assert.notEqual(located.id, node.id);
-        assert.deepEqual(
-          located.lines.map((line) => ({ old: line.old, line: line.line, s: line.s })),
-          node.lines.map((line) => ({ old: line.old, line: line.line, s: line.s })),
-        );
       }
-      const guard = mapped.findings.find((finding) => finding.path === "contracts/envelope.ts");
-      assert.equal(guard.header, nodes.find((node) => node.path === "contracts/envelope.ts").header);
+      const guard = mapped.details.findings.find(
+        (finding) => mapped.details.files.find((file) => file.hunks[0].id === finding.hunk).path ===
+          "contracts/envelope.ts",
+      );
       assert.equal(
-        guard.evidence.some((entry) => entry.path === "tests/contract.test.ts"),
+        mapped.details.files.find((file) => file.hunks[0].id === guard.hunk).hunks[0].header,
+        sources.find((source) => source.path === "contracts/envelope.ts").header,
+      );
+      assert.equal(
+        guard.evidenceIds.some((id) => mapped.evidence.find((entry) => entry.id === id).locator === "tests/contract.test.ts"),
         true,
       );
       assert.equal(validate(sample.proposal, nodes, sample.head), sample.proposal);
@@ -111,6 +180,21 @@ describe("portable review compatibility", () => {
     } finally {
       globalThis.fetch = originalFetch;
     }
+  });
+
+  test("legacy TraceCanvas snapshot keys are not a CodeByBen review envelope", () => {
+    const legacy = {
+      head: sample.head,
+      files: sample.files,
+      title: sample.title,
+      example: sample.example,
+      proposal: sample.proposal,
+    };
+    assert.equal("version" in legacy, false);
+    assert.equal("job" in legacy, false);
+    assert.equal("details" in legacy, false);
+    assert.equal(typeof mapV1, "function");
+    assert.equal(typeof reuseNotes, "function");
   });
 
   test("old producer rejection and missing amount are scripted observations", () => {
@@ -131,20 +215,30 @@ describe("portable review compatibility", () => {
 
   test("identical hunk headers stay distinct and a renamed path changes identity", () => {
     const header = "@@ -1,1 +1,1 @@";
-    const nodes = hunks([
+    const files = [
       { filename: "src/a.ts", patch: `${header}\n-a\n+b` },
       { filename: "src/b.ts", patch: `${header}\n-c\n+d` },
-    ]);
+    ];
+    const nodes = hunks(files);
     assert.equal(nodes[0].header, header);
     assert.equal(nodes[1].header, header);
     assert.equal(nodes[0].id, idOf("src/a.ts", header));
     assert.equal(nodes[1].id, idOf("src/b.ts", header));
     assert.notEqual(nodes[0].id, nodes[1].id);
-    const mapped = mapLegacy(nodes, null);
-    assert.equal(mapped.files[0].hunks[0].header, mapped.files[1].hunks[0].header);
-    assert.notEqual(mapped.files[0].hunks[0].id, mapped.files[1].hunks[0].id);
-    assert.equal(mapped.files[0].path, "src/a.ts");
-    assert.equal(mapped.files[1].path, "src/b.ts");
+    const mapped = mapV1(files, null, {
+      source: "supplied",
+      scope: "identical-headers",
+      base: "unknown",
+      head: "head-1",
+      summary: "Two files share one hunk header.",
+      gaps: ["No tests run here."],
+    });
+    assert.equal(mapped.details.files[0].hunks[0].header, mapped.details.files[1].hunks[0].header);
+    assert.notEqual(mapped.details.files[0].hunks[0].id, mapped.details.files[1].hunks[0].id);
+    assert.equal(mapped.details.files[0].path, "src/a.ts");
+    assert.equal(mapped.details.files[1].path, "src/b.ts");
+    assert.deepEqual(mapped.details.files[0].hunks[0].lines, ["-a", "+b"]);
+    assert.deepEqual(mapped.details.files[1].hunks[0].lines, ["-c", "+d"]);
     const renamed = hunks([{ filename: "src/renamed.ts", patch: `${header}\n-a\n+b` }]);
     assert.notEqual(renamed[0].id, nodes[0].id);
     const notes = [{ id: nodes[0].id, path: "src/a.ts", header, body: "keep the old name" }];
@@ -181,7 +275,14 @@ describe("portable review compatibility", () => {
     try {
       const nodes = hunks(sample.files);
       validate(sample.proposal, nodes, sample.head);
-      mapLegacy(nodes, sample.proposal);
+      mapV1(sample.files, sample.proposal, {
+        source: "example",
+        scope: "tracecanvas-sample",
+        base: "unknown",
+        head: sample.head,
+        summary: sample.proposal.summary,
+        gaps: ["No tests run here."],
+      });
       const app = readFileSync(join(root, "site/app.mjs"), "utf8");
       const html = readFileSync(join(root, "offline/TraceCanvas.html"), "utf8");
       const model = readFileSync(join(root, "site/model.mjs"), "utf8");
@@ -197,7 +298,7 @@ describe("portable review compatibility", () => {
     }
   });
 
-  test("fixtures stay in this repository and the site package excludes the bridge", () => {
+  test("fixtures stay in this repository and the packaged viewer is not forked here", () => {
     assert.equal(existsSync(join(root, "site/model.mjs")), true);
     assert.equal(existsSync(join(root, "site/app.mjs")), true);
     assert.equal(existsSync(join(root, "offline/TraceCanvas.html")), true);
@@ -210,22 +311,5 @@ describe("portable review compatibility", () => {
     const html = readFileSync(join(root, "offline/TraceCanvas.html"), "utf8");
     assert.match(html, /<!doctype html>/i);
     assert.doesNotMatch(html, /node --test/);
-    const candidate = process.env.SITE_CANDIDATE || "/tmp/site-candidate";
-    if (existsSync(candidate)) {
-      const packages = [
-        join(candidate, "product/codebyben"),
-        join(candidate, "skills/codebyben"),
-        join(candidate, "plugins/codebyben-skills/skills/codebyben"),
-      ];
-      for (const dir of packages) {
-        if (!existsSync(dir)) continue;
-        const files = walk(dir);
-        assert.equal(
-          files.some((path) => path.endsWith("offline/bridge.mjs") || path.endsWith("bridge.mjs")),
-          false,
-          dir,
-        );
-      }
-    }
   });
 });

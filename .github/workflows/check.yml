@@ -12,11 +12,31 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+      - name: Read released site pin
+        id: site
+        run: echo "sha=$(tr -d '[:space:]' < site-candidate.sha)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: codebyben001/codebyben.dev
+          ref: ${{ steps.site.outputs.sha }}
+          path: site-candidate
+      - name: Assert supplied site checkout HEAD
+        run: test "$(git -C site-candidate rev-parse HEAD)" = "$(tr -d '[:space:]' < site-candidate.sha)"
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Provision browser
+        run: |
+          if command -v google-chrome >/dev/null || command -v chromium >/dev/null || command -v chromium-browser >/dev/null; then
+            exit 0
+          fi
+          sudo apt-get update
+          sudo apt-get install -y chromium-browser || sudo apt-get install -y chromium
       - run: node scripts/check.mjs
+      - run: node --test test/portable-compatibility.test.mjs
+        env:
+          CODEBYBEN_SITE_CANDIDATE: ${{ github.workspace }}/site-candidate
       - run: node scripts/privacy-check.mjs
