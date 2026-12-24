@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
-  copyFileSync,
   existsSync,
   mkdtempSync,
   readdirSync,
@@ -187,6 +186,13 @@ function packagedViewer(candidate) {
   return { candidate, path, bytes };
 }
 
+function stageVerifiedViewer(viewer) {
+  const dir = mkdtempSync(join(tmpdir(), "tracecanvas-review-"));
+  const html = join(dir, "review.html");
+  writeFileSync(html, viewer.bytes);
+  return { dir, html };
+}
+
 function which(name) {
   if (name.includes("/")) return existsSync(name) ? name : null;
   for (const dir of (process.env.PATH || "").split(":")) {
@@ -239,10 +245,10 @@ async function waitFor(fn, timeout = 15000) {
 
 async function openPackagedReview(review, { expectError } = {}) {
   const viewer = packagedViewer(siteCandidate());
-  const dir = mkdtempSync(join(tmpdir(), "tracecanvas-review-"));
-  const html = join(dir, "review.html");
+  const staged = stageVerifiedViewer(viewer);
+  const dir = staged.dir;
+  const html = staged.html;
   const jsonPath = join(dir, "review.json");
-  copyFileSync(viewer.path, html);
   writeFileSync(jsonPath, JSON.stringify(review));
   const port = await freePort();
   const profile = mkdtempSync(join(tmpdir(), "tracecanvas-chrome-"));
@@ -490,6 +496,33 @@ describe("portable review compatibility against the pinned released site", () =>
       /4a86ab33ca09b64472a15345986e12fea50816b44a30004f796100e847d0ab6b/,
     );
     assert.equal(Buffer.compare(original, readFileSync(join(source, "product/codebyben/assets/review.html"))), 0);
+  });
+
+  test("staged viewer keeps verified bytes after an intervening source edit", () => {
+    const source = siteCandidate();
+    const raceRoot = mkdtempSync(join(tmpdir(), "tracecanvas-race-site-"));
+    const cloned = spawnSync("git", ["clone", "--local", source, raceRoot], { encoding: "utf8" });
+    assert.equal(cloned.status, 0, cloned.stderr || "could not clone the pinned site checkout");
+    const previous = process.env.CODEBYBEN_SITE_CANDIDATE;
+    process.env.CODEBYBEN_SITE_CANDIDATE = raceRoot;
+    try {
+      const viewer = packagedViewer(siteCandidate());
+      const verified = Buffer.from(viewer.bytes);
+      writeFileSync(viewer.path, Buffer.concat([verified, Buffer.from("\n<!-- race-hold -->\n")]));
+      assert.notEqual(sha256(readFileSync(viewer.path)), viewerSha256);
+      const staged = stageVerifiedViewer(viewer);
+      const stagedBytes = readFileSync(staged.html);
+      assert.equal(sha256(stagedBytes), viewerSha256);
+      assert.equal(Buffer.compare(stagedBytes, verified), 0);
+      assert.doesNotMatch(stagedBytes.toString("utf8"), /race-hold/);
+    } finally {
+      if (previous === undefined) delete process.env.CODEBYBEN_SITE_CANDIDATE;
+      else process.env.CODEBYBEN_SITE_CANDIDATE = previous;
+    }
+    assert.notEqual(
+      sha256(readFileSync(join(raceRoot, "product/codebyben/assets/review.html"))),
+      sha256(readFileSync(join(source, "product/codebyben/assets/review.html"))),
+    );
   });
 
   test("mapped v1 review opens in the packaged viewer with exact anchors and zero network", async () => {
