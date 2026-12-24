@@ -11,7 +11,9 @@ const required = [
   "offline/README.md",
   "offline/model.mjs",
   "offline/bridge.mjs",
+  "site-candidate.sha",
   "test/portable-review.test.mjs",
+  "test/portable-compatibility.test.mjs",
 ];
 
 for (const file of required) {
@@ -34,7 +36,15 @@ for (const file of ["site/app.mjs", "offline/TraceCanvas.html", "README.md", "of
   }
 }
 
-for (const file of ["site/app.mjs", "site/model.mjs", "site/sample.mjs", "offline/model.mjs", "offline/bridge.mjs", "test/portable-review.test.mjs"]) {
+for (const file of [
+  "site/app.mjs",
+  "site/model.mjs",
+  "site/sample.mjs",
+  "offline/model.mjs",
+  "offline/bridge.mjs",
+  "test/portable-review.test.mjs",
+  "test/portable-compatibility.test.mjs",
+]) {
   const result = spawnSync(process.execPath, ["--check", file], { encoding: "utf8" });
   if (result.status !== 0) {
     console.error(result.stderr || `${file} failed syntax check`);
@@ -44,10 +54,31 @@ for (const file of ["site/app.mjs", "site/model.mjs", "site/sample.mjs", "offlin
 
 const readme = readFileSync("README.md", "utf8");
 const offlineReadme = readFileSync("offline/README.md", "utf8");
+const pin = readFileSync("site-candidate.sha", "utf8").trim();
 const normalPath = `${readme}\n${offlineReadme.split("## Existing integrations")[0]}`;
 
-if (!readme.includes("https://codebyben.dev/plugin") || !readme.includes("Review")) {
-  console.error("README does not point a new task to Review on the site install page");
+if (pin !== "7aca2ac1947ed4907e3fedcf43cf9c3b6b7b3ed9") {
+  console.error("site-candidate.sha must pin the released site commit");
+  process.exit(1);
+}
+if (!readme.includes("https://codebyben.dev/plugin") || !readme.includes("CodeByBen 2.0.0")) {
+  console.error("README does not name the released CodeByBen 2.0.0 install page");
+  process.exit(1);
+}
+if (!readme.includes("https://codebyben.dev/docs/tracecanvas")) {
+  console.error("README does not point the catalog station at the TraceCanvas board");
+  process.exit(1);
+}
+if (/stays unreleased|still install v1|point to Review on the verified site install page/i.test(readme)) {
+  console.error("README still uses stale unreleased wording or a Review choice on the install page");
+  process.exit(1);
+}
+if (!readme.includes("node scripts/check.mjs") || !readme.includes("test/portable-compatibility.test.mjs")) {
+  console.error("README is missing the hermetic check or the portable-compatibility command");
+  process.exit(1);
+}
+if (/ships a converter|convert(?:s|ing)? a legacy/i.test(readme)) {
+  console.error("README still claims a legacy converter");
   process.exit(1);
 }
 if (!readme.includes("## Reproduce the example") || !readme.includes("## Existing integrations")) {

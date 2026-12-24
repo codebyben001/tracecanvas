@@ -4,7 +4,7 @@ The offline standalone copy remains available for existing users. From a clone o
 
 ## Local handoff
 
-A real review uses an explicit local handoff with no bridge. Import a plain UTF-8 git diff with standard a/ and b/ paths, or paste that diff into Review on the installed CodeByBen skill. Export the review JSON and exchange it privately. Notes stay local drafts. A changed head invalidates old notes. The skill never starts this repository, includes `bridge.mjs`, or asks for GitHub credentials.
+A real review starts from the active workspace. Paste a plain UTF-8 git diff with standard a/ and b/ paths only when workspace reads are denied. The offline copy can still import that diff or a TraceCanvas snapshot. Export the TraceCanvas snapshot JSON and exchange it privately. That legacy snapshot is not a CodeByBen v1 review envelope. The packaged viewer reports Unknown schema for it. Notes stay local drafts. A changed head invalidates old notes. The skill never starts this repository, includes `bridge.mjs`, or asks for GitHub credentials.
 
 The app maps changed hunks and shows evidence immediately. The initial reading order does not establish call relationships. Use Guide → Create an agent brief to export a diff and template, then open the returned JSON proposal. Review every claim, especially inferred call edges and user impact. No model runs automatically. File limit 12 MiB, 600 hunks. Partial patches, binaries and unusual path encodings may require GitHub inspection.
 
