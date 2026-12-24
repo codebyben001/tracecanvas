@@ -32,7 +32,7 @@ The offline standalone copy remains available for existing users. Open `offline/
 
 A TraceCanvas export uses the legacy snapshot schema (`head`, `files`, `proposal`, notes). The packaged CodeByBen viewer accepts only the closed v1 `job=review` envelope. Importing a legacy offline export into that viewer reports Unknown schema. This repository ships no converter. Tests keep a synthetic mapping for local assertions. That mapping is not a product command.
 
-A real review uses an explicit local handoff. Paste the person’s own authorized diff into the installed CodeByBen skill, or exchange an exported CodeByBen review privately. That handoff does not start the bridge, ask for GitHub credentials, or post comments.
+A real review starts from the active workspace. Paste a diff into the installed CodeByBen skill only when workspace reads are denied. Exchange an exported CodeByBen review privately. That handoff does not start the bridge, ask for GitHub credentials, or post comments.
 
 ## Checks
 
