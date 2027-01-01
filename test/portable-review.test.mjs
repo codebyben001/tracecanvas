@@ -1,10 +1,17 @@
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import {
+  existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync,
+} from "node:fs";
+import { execFileSync } from "node:child_process";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { hunks, idOf, validate } from "../site/model.mjs";
+import * as hostedModel from "../site/model.mjs";
+import * as offlineModel from "../offline/model.mjs";
 import { sample } from "../site/sample.mjs";
+
+const { hunks, idOf, validate } = hostedModel;
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -243,6 +250,48 @@ describe("portable review compatibility", () => {
     assert.notEqual(renamed[0].id, nodes[0].id);
     const notes = [{ id: nodes[0].id, path: "src/a.ts", header, body: "keep the old name" }];
     assert.deepEqual(reuseNotes(notes, renamed, "head-1", "head-1"), []);
+  });
+
+  test("plain Git diff import preserves paths containing spaces across all canvas copies", async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "tracecanvas-diff-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const git = (...args) => execFileSync("git", [
+      "-c", "core.hooksPath=/dev/null", "-c", "core.quotePath=true",
+      "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args,
+    ], { cwd: dir, encoding: "utf8", env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" } });
+    git("init", "-q");
+    const names = ["delete item.txt", "normal.txt", "receipt copy.txt", "receipt copy.txt "];
+    for (const name of names) writeFileSync(join(dir, name), "old\n");
+    git("add", "--", ".");
+    git("commit", "-qm", "seed");
+    for (const name of names.slice(1)) writeFileSync(join(dir, name), "new\n");
+    unlinkSync(join(dir, names[0]));
+    const diff = git("diff", "--no-color", "--no-ext-diff");
+    // Git terminates unquoted paths containing spaces with a tab, which isn't
+    // part of the filename. A trailing filename space remains significant.
+    assert.ok(diff.includes("+++ b/receipt copy.txt\t\n"));
+    assert.ok(diff.includes("+++ b/receipt copy.txt \t\n"));
+    assert.ok(diff.includes("--- a/delete item.txt\t\n"));
+    const html = readFileSync(join(root, "offline/TraceCanvas.html"), "utf8");
+    const inline = html.match(/<script type="module">([\s\S]*?)\n\nconst data = \[/)?.[1];
+    assert.ok(inline, "The standalone page embeds its parser before the sample");
+    const embeddedModel = await import("data:text/javascript;base64," + Buffer.from(inline).toString("base64"));
+    for (const [label, model] of Object.entries({ hostedModel, offlineModel, embeddedModel })) {
+      await t.test(label, () => {
+        for (const text of [diff, diff.replaceAll("\n", "\r\n")]) {
+          const files = model.fromDiff(text);
+          const nodes = model.hunks(files);
+          assert.deepEqual(files.map((file) => file.filename), names);
+          assert.deepEqual(files.map((file) => file.patch), text.split(/^diff --git /m).filter(Boolean));
+          assert.deepEqual(nodes.map((node) => node.path), names);
+          for (const [index, node] of nodes.entries()) {
+            assert.equal(node.complete, true);
+            assert.equal(node.id, model.idOf(names[index], node.header));
+          }
+          assert.deepEqual(model.draft(nodes, "fixture").steps.map((step) => step.label), names);
+        }
+      });
+    }
   });
 
   test("changed head invalidates old notes and stale reuse is rejected", () => {

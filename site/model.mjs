@@ -61,7 +61,9 @@ export function fromDiff(text) {
       block.match(/^\+\+\+ b\/(.+)$/m)?.[1] ||
       block.match(/^--- a\/(.+)$/m)?.[1] ||
       header.match(/ b\/(.+)$/)?.[1];
-    if (path) files.push({ filename: path, patch: block });
+    // Git uses a trailing tab to delimit unquoted file paths with spaces.
+    // Keep actual trailing spaces in the filename and preserve the patch bytes.
+    if (path) files.push({ filename: path.replace(/\t$/, ""), patch: block });
   }
   check(files.length, "Use a git diff with standard a/ and b/ paths.");
   return files;
