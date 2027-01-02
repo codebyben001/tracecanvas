@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import {
-  existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync,
+  chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync,
 } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { runInNewContext } from "node:vm";
 import * as hostedModel from "../site/model.mjs";
 import * as offlineModel from "../offline/model.mjs";
 import { sample } from "../site/sample.mjs";
@@ -294,6 +295,171 @@ describe("portable review compatibility", () => {
     }
   });
 
+  test("mixed diffs with Git-quoted paths must not silently start a partial review", async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "tracecanvas-quoted-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const git = (...args) => execFileSync("git", [
+      "-c", "core.hooksPath=/dev/null", "-c", "core.quotePath=true",
+      "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args,
+    ], { cwd: dir, encoding: "utf8", env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" } });
+    git("init", "-q");
+    const names = ["ordinary.txt", "quoted\tname.txt", "quote\"name.txt", "é.txt"];
+    for (const name of names) writeFileSync(join(dir, name), "old\n");
+    git("add", "--", ".");
+    git("commit", "-qm", "seed");
+    for (const name of names) writeFileSync(join(dir, name), "new\n");
+    const diff = git("diff", "--no-color", "--no-ext-diff");
+    assert.equal((diff.match(/^diff --git /gm) ?? []).length, names.length);
+    assert.ok(diff.includes('diff --git "a/'));
+    const ordinary = git("diff", "--no-color", "--no-ext-diff", "--", names[0]);
+    const html = readFileSync(join(root, "offline/TraceCanvas.html"), "utf8");
+    const inline = html.match(/<script type="module">([\s\S]*?)\n\nconst data = \[/)?.[1];
+    assert.ok(inline, "The standalone page embeds its parser before the sample");
+    const embeddedModel = await import("data:text/javascript;base64," + Buffer.from(inline).toString("base64"));
+    for (const [label, model] of Object.entries({ hostedModel, offlineModel, embeddedModel })) {
+      await t.test(label, () => {
+        for (const text of [diff, diff.replaceAll("\n", "\r\n")]) {
+          assert.throws(() => model.fromDiff(text), /quoted or unsupported Git file path/i);
+        }
+        const malformed = ordinary + "diff --git unsupported-header\nindex abc..def 100644\n";
+        assert.throws(() => model.fromDiff(malformed), /quoted or unsupported Git file path/i);
+        // A preamble and quoted source text are not quoted file paths.
+        const preamble = `Subject: "fixture"\n\n${ordinary.replace("+new", '+"new"')}`;
+        const files = model.fromDiff(preamble);
+        assert.deepEqual(files.map((file) => file.filename), [names[0]]);
+        assert.equal(model.hunks(files)[0].complete, true);
+        // Existing headerless single-file unified diffs remain supported.
+        const unified = ordinary.slice(ordinary.indexOf("--- a/"));
+        assert.deepEqual(model.fromDiff(unified), [{ filename: names[0], patch: unified }]);
+        assert.equal(model.hunks(model.fromDiff(unified))[0].complete, true);
+      });
+    }
+  });
+
+  test("ambiguous header-only Git paths never open a mislabeled review", async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "tracecanvas-header-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const git = (...args) => execFileSync("git", [
+      "-c", "core.hooksPath=/dev/null", "-c", "core.quotePath=true",
+      "-c", "core.fileMode=true", "-c", "user.name=Fixture",
+      "-c", "user.email=fixture@example.invalid", ...args,
+    ], { cwd: dir, encoding: "utf8", env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" } });
+    git("init", "-q");
+    mkdirSync(join(dir, "d b"));
+    const ambiguous = "d b/file";
+    const plain = "mode file";
+    const ordinary = "d b/content";
+    for (const name of [ambiguous, plain, ordinary]) {
+      writeFileSync(join(dir, name), "old\n", { mode: 0o644 });
+    }
+    git("add", "--", ".");
+    git("commit", "-qm", "seed");
+    chmodSync(join(dir, ambiguous), 0o755);
+    chmodSync(join(dir, plain), 0o755);
+    writeFileSync(join(dir, ordinary), "new\n");
+    const diff = (name) => git("diff", "--no-color", "--no-ext-diff", "--", name);
+    const ambiguousDiff = diff(ambiguous);
+    const plainDiff = diff(plain);
+    const contentDiff = diff(ordinary);
+    assert.ok(ambiguousDiff.startsWith("diff --git a/d b/file b/d b/file\n"));
+    assert.ok(ambiguousDiff.includes("new mode 100755"));
+    assert.doesNotMatch(ambiguousDiff, /^(?:---|\+\+\+) /m);
+    assert.ok(contentDiff.includes("+++ b/d b/content\t\n"));
+    const html = readFileSync(join(root, "offline/TraceCanvas.html"), "utf8");
+    const inline = html.match(/<script type="module">([\s\S]*?)\n\nconst data = \[/)?.[1];
+    assert.ok(inline, "The standalone page embeds its parser before the sample");
+    const embeddedModel = await import("data:text/javascript;base64," + Buffer.from(inline).toString("base64"));
+    for (const [label, model] of Object.entries({ hostedModel, offlineModel, embeddedModel })) {
+      await t.test(label, () => {
+        for (const text of [ambiguousDiff, plainDiff + ambiguousDiff, ambiguousDiff + plainDiff]) {
+          for (const input of [text, text.replaceAll("\n", "\r\n")]) {
+            assert.throws(() => model.fromDiff(input), /quoted or unsupported Git file path/i);
+          }
+        }
+        for (const text of [plainDiff, plainDiff.replaceAll("\n", "\r\n")]) {
+          const files = model.fromDiff(text);
+          assert.deepEqual(files, [{ filename: plain, patch: text.slice("diff --git ".length) }]);
+          assert.equal(model.hunks(files)[0].complete, false);
+        }
+        for (const text of [contentDiff, contentDiff.replaceAll("\n", "\r\n")]) {
+          const files = model.fromDiff(text);
+          assert.deepEqual(files, [{ filename: ordinary, patch: text.slice("diff --git ".length) }]);
+          assert.equal(model.hunks(files)[0].complete, true);
+        }
+      });
+    }
+  });
+
+  test("binary and malformed hunks never masquerade as complete text evidence", async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "tracecanvas-hunk-proof-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const git = (...args) => execFileSync("git", [
+      "-c", "core.hooksPath=/dev/null", "-c", "core.quotePath=true",
+      "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args,
+    ], { cwd: dir, encoding: "utf8", env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", LC_ALL: "C" } });
+    git("init", "-q");
+    writeFileSync(join(dir, "binary.dat"), Buffer.from([0, 1, 2, 3]));
+    writeFileSync(join(dir, "rename-old.dat"), Buffer.from([0, 4, 5, 6]));
+    writeFileSync(join(dir, "text.txt"), "first\n\nold\nlast");
+    writeFileSync(join(dir, "add-empty.txt"), "a\nb\n");
+    writeFileSync(join(dir, "delete-empty.txt"), "a\n\nb\n");
+    git("add", "--", ".");
+    git("commit", "-qm", "seed");
+    writeFileSync(join(dir, "binary.dat"), Buffer.from([0, 1, 2, 9]));
+    git("mv", "rename-old.dat", "rename-new.dat");
+    writeFileSync(join(dir, "text.txt"), "first\n\nnew\nlast-new");
+    writeFileSync(join(dir, "add-empty.txt"), "a\n\nb\n");
+    writeFileSync(join(dir, "delete-empty.txt"), "a\nb\n");
+    git("add", "--", ".");
+    const diff = (binary) => git("diff", "--cached", "--no-color", "--no-ext-diff", "-M", ...(binary ? ["--binary"] : []));
+    const original = diff(false);
+    assert.match(original, /^Binary files .* differ$/m);
+    assert.match(original, /^rename to rename-new.dat$/m);
+    assert.match(original, /^ $/m);
+    assert.match(original, /^\+$/m);
+    assert.match(original, /^-$/m);
+    assert.match(original, /^\\ No newline at end of file$/m);
+    assert.match(diff(true), /^GIT binary patch$/m);
+    const html = readFileSync(join(root, "offline/TraceCanvas.html"), "utf8");
+    const inline = html.match(/<script type="module">([\s\S]*?)\n\nconst data = \[/)?.[1];
+    assert.ok(inline);
+    const embeddedModel = await import("data:text/javascript;base64," + Buffer.from(inline).toString("base64"));
+    for (const [label, model] of Object.entries({ hostedModel, offlineModel, embeddedModel })) {
+      await t.test(label, () => {
+        for (const text of [original, diff(true), original.replaceAll("\n", "\r\n")]) {
+          const nodes = model.hunks(model.fromDiff(text));
+          assert.deepEqual(nodes.map(({ path, complete }) => [path, complete]), [
+            ["add-empty.txt", true], ["binary.dat", false], ["delete-empty.txt", true],
+            ["rename-new.dat", false], ["text.txt", true],
+          ]);
+          const blank = nodes.find(({ path }) => path === "text.txt").lines.find(({ s }) => s === " ");
+          assert.equal(blank.old, 2);
+          assert.equal(blank.line, 2);
+          for (const [path, prefix, old, line] of [["add-empty.txt", "+", null, 2], ["delete-empty.txt", "-", 2, null]]) {
+            assert.deepEqual(nodes.find((n) => n.path === path).lines.find(({ s }) => s === prefix), { s: prefix, old, line });
+          }
+          assert.ok(nodes.find(({ path }) => path === "text.txt").lines.filter(({ s }) => s === "\\ No newline at end of file").every(({ old, line }) => old === null && line === null));
+          assert.deepEqual(model.draft(nodes, "fixture").steps.filter(({ claim }) => claim.startsWith("Patch unavailable")).map(({ label }) => label), ["binary.dat", "rename-new.dat"]);
+        }
+        const valid = "@@ -1,2 +1,2 @@\n context\n-old\n+new\n\\ No newline at end of file\n";
+        assert.equal(model.hunks([{ filename: "ordinary", patch: valid }])[0].complete, true);
+        const malformed = model.hunks([{ filename: "ordinary", patch: valid.replace(" context", "context") }])[0];
+        assert.deepEqual(malformed.lines.map(({ old, line }) => [old, line]), [[null, null], [null, null], [null, null], [null, null]]);
+        assert.deepEqual(malformed.lines.map(({ s }) => s), ["context", "-old", "+new", "\\ No newline at end of file"]);
+        for (const patch of [
+          valid.replace(" context", "context"), // counts still match, but context prefix is missing
+          valid.replace("\\ No newline at end of file", "\\ arbitrary metadata"), // bogus ignored marker
+          valid.replace(" context\n", "\n context\n"), // internal bare empty line is not a space-prefixed context line
+          valid.replace(" context\n", ""), // actual truncation, counts no longer match
+        ]) {
+          const nodes = model.hunks([{ filename: "ordinary", patch }]);
+          assert.equal(nodes[0].complete, false, patch);
+          assert.match(model.draft(nodes, "fixture").steps[0].claim, /Patch unavailable or incomplete/);
+        }
+      });
+    }
+  });
+
   test("changed head invalidates old notes and stale reuse is rejected", () => {
     const nodes = hunks(sample.files);
     const notes = [
@@ -312,6 +478,50 @@ describe("portable review compatibility", () => {
     );
     const stale = { ...sample.proposal, head: "example-contract-review-3" };
     assert.throws(() => validate(stale, nodes, sample.head), /Revision mismatch/);
+  });
+
+  test("inspector keyboard navigation restores focus after replacing controls", async (t) => {
+    for (const file of ["site/app.mjs", "offline/TraceCanvas.html"]) {
+      await t.test(file, () => {
+        const source = readFileSync(join(root, file), "utf8");
+        const handler = source.match(/\$\("#inspector"\)\.onclick = \(e\) => \{[\s\S]*?\n\};/)?.[0];
+        assert.ok(handler, "The actual inspector handler is present");
+        const inspector = {};
+        let active = null;
+        const context = {
+          selected: 2,
+          steps: Array(6),
+          $(selector) {
+            if (selector === "#inspector") return inspector;
+            return { focus() { active = selector; } };
+          },
+          choose(index) {
+            context.selected = index;
+            active = null; // Re-render removes the previous focused button.
+          },
+        };
+        runInNewContext(handler, context);
+        const click = (id, dataset, detail = 0) => inspector.onclick({ target: { id, dataset }, detail });
+        click("next", {});
+        assert.equal(context.selected, 3);
+        assert.equal(active, "#next");
+        click("next", {});
+        assert.equal(context.selected, 4);
+        assert.equal(active, "#next");
+        click("prev", {});
+        assert.equal(context.selected, 3);
+        assert.equal(active, "#prev");
+        click("", { related: "5" });
+        assert.equal(context.selected, 5);
+        assert.equal(active, ".tabs [aria-pressed=true]");
+        click("next", {}, 1);
+        assert.equal(context.selected, 0);
+        assert.equal(active, null);
+        click("", { related: "2" }, 1);
+        assert.equal(context.selected, 2);
+        assert.equal(active, null);
+      });
+    }
   });
 
   test("viewing a review uses no network, posting or test execution", () => {
