@@ -28,17 +28,22 @@ export function hunks(files) {
       check(!text || m, "Invalid hunk.");
       let left = Number(m?.[1]),
         right = Number(m?.[3]);
-      const lines = text
-        .split("\n")
-        .slice(1)
-        .filter(Boolean)
-        .map((s) => {
-          const old = s[0] !== "+" && s[0] !== "\\" ? left++ : null;
-          const line = s[0] !== "-" && s[0] !== "\\" ? right++ : null;
-          return { s, old, line };
-        });
+      const body = text.split("\n").slice(1);
+      if (body.at(-1) === "") body.pop(); // Final newline, not a hunk row.
+      let valid = true;
+      const lines = body.map((s) => {
+        if (s === "\\ No newline at end of file") return { s, old: null, line: null };
+        if (!/^[ +\-]/.test(s)) {
+          valid = false;
+          return { s, old: null, line: null };
+        }
+        const old = s[0] !== "+" ? left++ : null;
+        const line = s[0] !== "-" ? right++ : null;
+        // Missing or malformed context makes subsequent line positions uncertain.
+        return { s, old: valid ? old : null, line: valid ? line : null };
+      });
       const complete =
-        !!m &&
+        !!m && valid &&
         left - Number(m[1]) === Number(m[2] ?? 1) &&
         right - Number(m[3]) === Number(m[4] ?? 1);
       const id = idOf(path, header);
@@ -55,14 +60,31 @@ export function hunks(files) {
 }
 export function fromDiff(text) {
   const files = [];
-  for (const block of text.split(/^diff --git /m).filter(Boolean)) {
-    const header = block.split("\n")[0];
-    const path =
+  const parts = text.split(/^diff --git /m);
+  const hasGitHeaders = parts.length > 1;
+  const blocks = hasGitHeaders ? parts.slice(1) : parts.filter(Boolean);
+  const unsupported =
+    "Cannot import quoted or unsupported Git file paths. Inspect the original diff instead; no partial review was opened.";
+  for (const block of blocks) {
+    const header = block.split("\n")[0].replace(/\r$/, "");
+    if (hasGitHeaders) {
+      check(
+        header.startsWith("a/") && header.includes(" b/") && !header.includes('"'),
+        unsupported,
+      );
+    }
+    let path =
       block.match(/^\+\+\+ b\/(.+)$/m)?.[1] ||
-      block.match(/^--- a\/(.+)$/m)?.[1] ||
-      header.match(/ b\/(.+)$/)?.[1];
+      block.match(/^--- a\/(.+)$/m)?.[1];
+    if (!path) {
+      // A header-only diff has no unified path markers to disambiguate a
+      // filename containing " b/" from the Git source/target separator.
+      if (hasGitHeaders) check(header.match(/ b\//g)?.length === 1, unsupported);
+      path = header.match(/ b\/(.+)$/)?.[1];
+    }
     // Git uses a trailing tab to delimit unquoted file paths with spaces.
     // Keep actual trailing spaces in the filename and preserve the patch bytes.
+    if (hasGitHeaders) check(path, unsupported);
     if (path) files.push({ filename: path.replace(/\t$/, ""), patch: block });
   }
   check(files.length, "Use a git diff with standard a/ and b/ paths.");

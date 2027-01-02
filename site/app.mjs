@@ -495,18 +495,25 @@ $("#inspector").onclick = (e) => {
     inspect();
     $(".tabs [aria-pressed=true]").focus({ preventScroll: true });
   }
-  if (d.related) choose(Number(d.related));
+  if (d.related) {
+    choose(Number(d.related));
+    // The evidence link is replaced by the related change's Diff view.
+    if (e.detail === 0) $(".tabs [aria-pressed=true]").focus();
+  }
   if (d.remove) {
     review.notes.splice(Number(d.remove), 1);
     unexported = true;
     renderBoard();
     inspect();
   }
-  if (["prev", "next"].includes(e.target.id))
+  const pager = e.target.id;
+  if (["prev", "next"].includes(pager)) {
     choose(
-      (selected + (e.target.id === "next" ? 1 : -1) + steps.length) %
-        steps.length,
+      (selected + (pager === "next" ? 1 : -1) + steps.length) % steps.length,
     );
+    // Choosing a change renders new pager buttons; keep keyboard navigation continuous.
+    if (e.detail === 0) $("#" + pager).focus({ preventScroll: true });
+  }
 };
 for (const btn of document.querySelectorAll("[data-mode]"))
   btn.onclick = () => {
